@@ -216,3 +216,8 @@ async def ask(q: Question, u=Depends(auth("customer"))):
 @app.get("/api/ops/delays")
 async def delays(u=Depends(auth("admin"))):
     return {"delays": [{"order_id": o["id"], "reason": support.delay_reason(o)} for o in orders.values() if o["status"] not in DONE]}
+from fastapi.responses import RedirectResponse
+
+@app.get("/", include_in_schema=False)
+async def home():
+    return RedirectResponse("/docs")
