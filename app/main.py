@@ -5,7 +5,7 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from starlette.exceptions import HTTPException
+from starlette.exceptions import HTTPException as StarletteError
 from .core import *
 from . import dispatch, support
 
@@ -20,7 +20,7 @@ app = FastAPI(title="Tomato Live", lifespan=lifespan)
 def error(status, code, message):
     return JSONResponse({"error": {"code": code, "message": message}}, status)
 
-@app.exception_handler(HTTPException)
+@app.exception_handler(StarletteError)
 async def on_http(_, e):
     d = e.detail if isinstance(e.detail, dict) else {"code": "HTTP_ERROR", "message": str(e.detail)}
     return error(e.status_code, d["code"], d["message"])
