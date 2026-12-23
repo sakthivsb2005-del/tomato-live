@@ -221,3 +221,29 @@ from fastapi.responses import RedirectResponse
 @app.get("/", include_in_schema=False)
 async def home():
     return RedirectResponse("/docs")
+import collections
+hits = collections.defaultdict(collections.deque)
+LIMIT = int(os.getenv("RATE_LIMIT", 600))
+FREE = ("/docs", "/openapi.json", "/api/eval", "/api/payments/webhook")
+
+@app.middleware("http")
+async def rate_limit(req: Request, call_next):
+    p = req.url.path
+    if p == "/" or p.startswith(FREE):
+        return await call_next(req)
+    tok = req.headers.get("authorization")
+    ip = req.headers.get("x-forwarded-for", "").split(",")[0].strip() or (req.client.host if req.client else "?")
+    key, cap = (tok, LIMIT) if tok else (ip, 60)
+    now = time.time()
+    q = hits[key]
+    while q and now - q[0] > 60:
+        q.popleft()
+    if len(q) >= cap:
+        r = error(429, "RATE_LIMITED", "Too many requests, slow down")
+        r.headers["Retry-After"] = "10"
+        return r
+    q.append(now)
+    if len(hits) > 20000:
+        for k in [k for k, v in hits.items() if not v or now - v[-1] > 60]:
+            hits.pop(k, None)
+    return await call_next(req)
