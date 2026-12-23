@@ -1,10 +1,13 @@
 """Usage: python track_check.py BASE_URL"""
-import asyncio, hashlib, hmac, json, sys, time, uuid
+import asyncio, hashlib, hmac, json, random, sys, time, uuid
 import httpx
 
 BASE = sys.argv[1].rstrip("/")
-LAT, LNG = 12.74, 77.83
+LAT, LNG = 12.0 + random.random(), 77.0 + random.random()   # private spot, away from other tests
 events, problems = [], []
+
+def show(step, r):
+    if r.status_code != 200: print("STEP FAILED:", step, r.status_code, r.text[:150])
 
 def H(a): return {"Authorization": f"Bearer {a['token']}"}
 
@@ -34,20 +37,23 @@ async def main():
         for s in ("ACCEPTED", "READY"):
             await c.post(f"/api/orders/{oid}/status", json={"status": s}, headers=H(rest))
         base = f"/api/riders/{rider['id']}"
-        for _ in range(20):
-            offers = (await c.get(base + "/offers", headers=H(rider))).json()["offers"]
+        for _ in range(100):
+            offers = [f for f in (await c.get(base + "/offers", headers=H(rider))).json()["offers"] if f["order_id"] == oid]
             if offers: break
             await asyncio.sleep(1)
         else:
             problems.append("no offer arrived")
             return
-        await c.post(f"{base}/offers/{offers[0]['offer_id']}/accept", headers=H(rider))
+        r = await c.post(f"{base}/offers/{offers[0]['offer_id']}/accept", headers=H(rider)); show("accept", r)
         for lat in (LAT + 0.02, LAT + 0.01, LAT + 0.001):   # rider moves closer
-            await c.post(base + "/location", json={"lat": lat, "lng": LNG}, headers=H(rider))
+            r = await c.post(base + "/location", json={"lat": lat, "lng": LNG}, headers=H(rider)); show("ping", r)
             await asyncio.sleep(1)
         for s in ("PICKED_UP", "DELIVERED"):
-            await c.post(f"/api/orders/{oid}/status", json={"status": s}, headers=H(rider))
-        await asyncio.wait_for(listener, 15)
+            r = await c.post(f"/api/orders/{oid}/status", json={"status": s}, headers=H(rider)); show(s, r)
+        for _ in range(40):
+            if any(e["status"] == "DELIVERED" for e in events): break
+            await asyncio.sleep(1)
+        listener.cancel()
 
 asyncio.run(main())
 seen = [e["status"] for e in events]
@@ -56,6 +62,7 @@ print("Statuses seen:", list(dict.fromkeys(seen)))
 print("ETAs while rider approached:", etas)
 if "DELIVERED" not in seen: problems.append("no DELIVERED event")
 if not any(e["rider_location"] for e in events): problems.append("no rider location in events")
-if len(etas) < 2 or etas[-1] >= etas[0]: problems.append("ETA did not shrink as rider moved closer")
+last = etas[-3:]
+if len(last) < 3 or not (last[0] > last[1] > last[2]): problems.append("ETA did not shrink as rider moved closer")
 print("Problems:", problems or 0)
 print("PASS" if not problems else "FAIL")
